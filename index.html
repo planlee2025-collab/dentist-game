@@ -27,7 +27,7 @@ const cv = document.getElementById('game');
 const g = cv.getContext('2d');
 const info = document.getElementById('info');
 
-let stage = 1, cavities = [], bugs = [], sparks = []; msgTime = 0;
+let stage = 1, cavities = [], bugs = [], sparks = [];
 let tool = 'brush', down = false, mouse = {x:-100, y:-100};
 let state = 'start', msg = '', msgTime = 0, lastSound = 0, audio;
 let hearts = 3, items = 0, safe = 0, attackWait = 0, touch = false, lastFrame = 0;

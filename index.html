@@ -19,7 +19,7 @@
 <canvas id="game" width="1263" height="759"></canvas>
 <div id="tools">
   <button id="brush" class="on">🪥 칫솔 (충치 지우기)</button>
-  <button id="catch">🥢 집게 (벌레 잡기)</button>
+  <button id="catch">🥢 집게 (아이템으로 벌레 잡기)</button>
 </div>
 
 <script>
@@ -27,9 +27,10 @@ const cv = document.getElementById('game');
 const g = cv.getContext('2d');
 const info = document.getElementById('info');
 
-let stage = 1, cavities = [], bugs = [], sparks = [];
+let stage = 1, cavities = [], bugs = [], sparks = []; msgTime = 0;
 let tool = 'brush', down = false, mouse = {x:-100, y:-100};
 let state = 'start', msg = '', msgTime = 0, lastSound = 0, audio;
+let hearts = 3, items = 0, safe = 0, attackWait = 0, touch = false, lastFrame = 0;
 
 // 윗니 8개, 아랫니 7개
 const teeth = [];
@@ -54,9 +55,12 @@ function startStage() {
     x: t.x + t.w/2 + rand(-20, 20), y: t.y + t.h/2 + rand(-30, 30), hp: 100,
     blobs: Array.from({length: 6}, () => ({dx: rand(-22, 22), dy: rand(-22, 22), r: rand(14, 28)}))
   }));
-  bugs = Array.from({length: stage}, () => ({
-    x: rand(100, 300), y: rand(310, 480), vx: rand(1, 2) + stage*0.5, vy: rand(-2, 2), wig: rand(0, 6)
+  bugs = Array.from({length: stage + 1}, () => ({
+    x: rand(100, 1160), y: rand(310, 480), vx: rand(1, 2) + stage*0.5, vy: rand(-2, 2), wig: rand(0, 6),
+    mode: 'walk', t: 0, tx: 0, ty: 0
   }));
+  hearts = 3; items = 0; safe = 0; attackWait = 90; down = false; sparks = []; msgTime = 0;
+  setTool('brush');
   state = 'play';
 }
 
@@ -71,17 +75,19 @@ function brushAt(x, y, moved) {
     if (c.hp > 0 && Math.hypot(x - c.x, y - c.y) < 65) {
       c.hp -= Math.min(moved, 40) * 0.12;
       if (performance.now() - lastSound > 90) { beep(rand(500, 700), 0.07, 'triangle'); lastSound = performance.now(); }
-      if (c.hp <= 0) { sparkle(c.x, c.y, 25); say('충치 끝! 반짝✨'); beep(880, 0.3); }
+      if (c.hp <= 0) { sparkle(c.x, c.y, 25); items++; say('벌레잡기 아이템 +1 🎁'); beep(880, 0.3); }
     }
   }
   checkClear();
 }
 
 function catchAt(x, y) {
+  if (items < 1) { say('충치를 먼저 지워요! 🪥'); beep(150, 0.15, 'square'); return; }
   const i = bugs.findIndex(b => Math.hypot(x - b.x, y - b.y) < 75);
   if (i < 0) { beep(150, 0.1, 'square'); return; }
   sparkle(bugs[i].x, bugs[i].y);
   bugs.splice(i, 1);
+  items--;
   say('벌레 잡았다! 🐛');
   beep(660, 0.25, 'square');
   checkClear();
@@ -108,10 +114,11 @@ function pos(e) {
   return {x: (e.clientX - r.left) * cv.width / r.width, y: (e.clientY - r.top) * cv.height / r.height};
 }
 cv.onpointerdown = e => {
-  mouse = pos(e); down = true;
+  mouse = pos(e); down = true; touch = e.pointerType === 'touch';
   if (state === 'start') startStage();
   else if (state === 'clear') { stage++; startStage(); }
   else if (state === 'win') { stage = 1; startStage(); }
+  else if (state === 'over') startStage();
   else if (tool === 'catch') catchAt(mouse.x, mouse.y);
 };
 cv.onpointermove = e => {
@@ -133,6 +140,49 @@ function circle(x, y, r, color) {
   g.fillStyle = color; g.beginPath(); g.arc(x, y, r, 0, Math.PI*2); g.fill();
 }
 
+// 칫솔질을 하면 벌레가 "!" 경고 후 칫솔이 있던 곳으로 돌진한다
+function moveBugs() {
+  if (safe > 0) safe--;
+  if (tool !== 'brush') {
+    for (const b of bugs) b.mode = 'walk';
+  } else if (down && bugs.length && --attackWait <= 0) {
+    const ready = bugs.filter(b => b.mode === 'walk');
+    if (ready.length) {
+      const b = ready[Math.floor(Math.random() * ready.length)];
+      b.mode = 'warn'; b.t = 50 - stage*5;
+      beep(250, 0.25, 'sawtooth');
+    }
+    attackWait = 130 - stage*20;
+  }
+
+  for (const b of bugs) {
+    if (b.mode === 'walk') {
+      b.x += b.vx; b.y += b.vy;
+      if (b.x < 70) b.vx = Math.abs(b.vx);
+      if (b.x > cv.width - 70) b.vx = -Math.abs(b.vx);
+      if (b.y < 300) b.vy = Math.abs(b.vy) || 1;
+      if (b.y > 500) b.vy = -Math.abs(b.vy) || -1;
+      if (b.y < 290) b.y += 4;
+      if (b.y > 510) b.y -= 4;
+    } else if (b.mode === 'warn') {
+      if (--b.t <= 0) { b.mode = 'attack'; b.tx = mouse.x; b.ty = mouse.y; }
+    } else {
+      const dx = b.tx - b.x, dy = b.ty - b.y, d = Math.hypot(dx, dy), speed = 8 + stage*2;
+      if (d <= speed) { b.x = b.tx; b.y = b.ty; b.mode = 'walk'; }
+      else { b.x += dx/d*speed; b.y += dy/d*speed; }
+      const there = !touch || down;   // 손가락을 뗐으면 안 맞는다
+      if (there && safe === 0 && Math.hypot(b.x - mouse.x, b.y - mouse.y) < 55) hurt(b);
+    }
+  }
+}
+
+function hurt(b) {
+  hearts--; safe = 90; down = false; b.mode = 'walk';
+  say('아야! 벌레한테 물렸어 😣');
+  beep(120, 0.4, 'sawtooth');
+  if (hearts <= 0) state = 'over';
+}
+
 function drawBug(b) {
   b.wig += 0.3;
   for (let i = -1.5; i <= 1.5; i++) {
@@ -140,13 +190,21 @@ function drawBug(b) {
     line(b.x + i*14, b.y, b.x + i*26 + s, b.y - 55, '#111', 11);
     line(b.x + i*14, b.y, b.x + i*26 - s, b.y + 55, '#111', 11);
   }
-  circle(b.x, b.y, 38, '#111');
+  circle(b.x, b.y, 38, b.mode === 'walk' ? '#111' : '#7a0000');
+  if (b.mode === 'warn') {
+    g.font = 'bold 70px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.lineWidth = 10; g.strokeStyle = '#fff'; g.strokeText('!', b.x, b.y - 80);
+    g.fillStyle = '#d00000'; g.fillText('!', b.x, b.y - 80);
+  }
   const eye = b.vx > 0 ? 14 : -14;
   circle(b.x + eye - 9, b.y - 8, 9, '#fff'); circle(b.x + eye + 11, b.y - 8, 9, '#fff');
   circle(b.x + eye - 7, b.y - 7, 4, '#111'); circle(b.x + eye + 13, b.y - 7, 4, '#111');
 }
 
-function draw() {
+function draw(now = 0) {
+  requestAnimationFrame(draw);
+  if (now && now - lastFrame < 15) return;   // 빠른 화면에서도 같은 속도
+  lastFrame = now;
   g.fillStyle = '#ff7ea3'; g.fillRect(0, 0, cv.width, cv.height);
   for (const t of teeth) box(t.x, t.y, t.w, t.h, 30, '#fff');
   // 혀
@@ -160,16 +218,8 @@ function draw() {
     g.globalAlpha = 1;
   }
 
-  for (const b of bugs) {
-    if (state === 'play') {
-      b.x += b.vx; b.y += b.vy;
-      if (b.x < 70 || b.x > cv.width - 70) b.vx *= -1;
-      if (b.y < 300 || b.y > 500) b.vy *= -1;
-      b.x = Math.max(70, Math.min(cv.width - 70, b.x));
-      b.y = Math.max(300, Math.min(500, b.y));
-    }
-    drawBug(b);
-  }
+  if (state === 'play') moveBugs();
+  for (const b of bugs) drawBug(b);
 
   sparks = sparks.filter(s => s.life-- > 0);
   for (const s of sparks) {
@@ -189,9 +239,10 @@ function draw() {
   if (state !== 'play') {
     box(230, 220, 800, 320, 40, 'rgba(255,255,255,.95)');
     const text = {
-      start: ['치과 선생님, 도와주세요! 😢', '충치를 문질러 지우고, 벌레를 잡아요', '👉 여기를 눌러 시작!'],
+      start: ['치과 선생님, 도와주세요! 😢', '벌레를 피해 충치를 지우면 아이템이 생겨요', '👉 여기를 눌러 시작!'],
       clear: [`⭐ ${stage}단계 성공! ⭐`, '다음 환자는 벌레가 더 많아요', '👉 눌러서 다음 단계'],
-      win:   ['🏆 최고의 치과 선생님! 🏆', '이가 모두 반짝반짝해졌어요 😁', '👉 눌러서 다시 하기']
+      win:   ['🏆 최고의 치과 선생님! 🏆', '이가 모두 반짝반짝해졌어요 😁', '👉 눌러서 다시 하기'],
+      over:  ['앗! 벌레가 이겼어 🐛', '"!"가 보이면 칫솔을 얼른 피해요', '👉 눌러서 다시 도전']
     }[state];
     g.fillStyle = '#e0245e'; g.font = 'bold 54px "Malgun Gothic"'; g.fillText(text[0], 630, 300);
     g.fillStyle = '#333'; g.font = '36px "Malgun Gothic"'; g.fillText(text[1], 630, 385);
@@ -199,10 +250,11 @@ function draw() {
   }
 
   g.font = '80px sans-serif'; g.fillStyle = '#000';
+  g.globalAlpha = safe % 16 > 7 ? 0.3 : 1;   // 물리면 깜빡깜빡
   g.fillText(tool === 'brush' ? '🪥' : '🥢', mouse.x + (down ? rand(-4, 4) : 0), mouse.y);
+  g.globalAlpha = 1;
 
-  info.textContent = `${stage}단계 / 3단계   |   남은 충치 ${cavities.filter(c => c.hp > 0).length}개   |   남은 벌레 ${bugs.length}마리`;
-  requestAnimationFrame(draw);
+  info.textContent = `${'❤️'.repeat(hearts)}${'🤍'.repeat(3 - hearts)}  |  🎁 아이템 ${items}개  |  ${stage}단계 / 3단계  |  남은 충치 ${cavities.filter(c => c.hp > 0).length}개   |   남은 벌레 ${bugs.length}마리`;
 }
 draw();
 </script>

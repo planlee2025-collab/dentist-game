@@ -11,6 +11,11 @@
   #tools button { font-size:20px; padding:10px 22px; margin:6px; border:4px solid #fff; border-radius:30px; background:#fff; cursor:pointer; }
   #tools button.on { border-color:#e0245e; background:#fff3b0; }
   canvas { display:block; margin:0 auto; width:min(96vw, 1000px, calc((100vh - 170px) * 1263 / 759)); border-radius:20px; touch-action:none; cursor:none; }
+  #shop { display:none; position:fixed; left:50%; top:50%; transform:translate(-50%,-50%); width:min(92vw,520px); max-height:92vh; overflow:auto; background:#fff; border:6px solid #e0245e; border-radius:28px; padding:16px; box-sizing:border-box; }
+  #shop h2 { margin:0 0 8px; color:#e0245e; }
+  #shop button { display:block; width:100%; margin:8px 0; padding:10px; font-size:18px; border:3px solid #ffb3c8; border-radius:18px; background:#fff3b0; cursor:pointer; }
+  #shop button:disabled { background:#eee; border-color:#ddd; color:#888; cursor:default; }
+  #shop #next { background:#e0245e; border-color:#e0245e; color:#fff; font-weight:bold; }
 </style>
 </head>
 <body>
@@ -20,7 +25,16 @@
 <canvas id="game" width="1263" height="759"></canvas>
 <div id="tools">
   <button id="brush" class="on">🪥 칫솔 (충치 지우기)</button>
-  <button id="catch">🥢 집게 (아이템으로 벌레 잡기)</button>
+  <button id="catch">🥢 집게 (벌레 잡기)</button>
+</div>
+<div id="shop">
+  <h2>🏪 간식 상점</h2>
+  <div id="wallet" style="font-size:20px;font-weight:bold"></div>
+  <button id="buyMagnet"></button>
+  <button id="buyPower"></button>
+  <button id="buyShield"></button>
+  <button id="buyVoucher"></button>
+  <button id="next">다음으로 ▶</button>
 </div>
 
 <script>
@@ -31,7 +45,8 @@ const info = document.getElementById('info');
 let stage = 1, cavities = [], bugs = [], sparks = [];
 let tool = 'brush', down = false, mouse = {x:-100, y:-100};
 let state = 'start', msg = '', msgTime = 0, lastSound = 0, audio;
-let hearts = 3, items = 0, safe = 0, attackWait = 0, touch = false, lastFrame = 0;
+let tongs = 0, candy = 0, drops = [], magnet = false, power = false, shields = 0, voucher = false, easy = false, nextStage = 1;
+let hearts = 3, safe = 0, attackWait = 0, touch = false, lastFrame = 0;
 
 // 윗니 8개, 아랫니 7개
 const teeth = [];
@@ -51,16 +66,17 @@ function beep(freq, len, type = 'sine') {
 }
 
 function startStage() {
+  easy = voucher; voucher = false; drops = []; tongs = 0;
   const free = [...teeth].sort(() => Math.random() - 0.5);
   cavities = free.slice(0, 2 + stage).map(t => ({
     x: t.x + t.w/2 + rand(-20, 20), y: t.y + t.h/2 + rand(-30, 30), hp: 100,
     blobs: Array.from({length: 6}, () => ({dx: rand(-22, 22), dy: rand(-22, 22), r: rand(14, 28)}))
   }));
   bugs = Array.from({length: stage + 1}, () => ({
-    x: rand(100, 1160), y: rand(310, 480), vx: rand(1, 2) + stage*0.5, vy: rand(-2, 2), wig: rand(0, 6),
+    x: rand(100, 1160), y: rand(310, 480), vx: easy ? 0.8 : rand(1, 2) + stage*0.5, vy: rand(-2, 2), wig: rand(0, 6),
     mode: 'walk', t: 0, tx: 0, ty: 0
   }));
-  hearts = 3; items = 0; safe = 0; attackWait = 90; down = false; sparks = []; msgTime = 0;
+  hearts = easy ? 5 : 3; safe = 0; attackWait = 90; down = false; sparks = []; msgTime = 0;
   setTool('brush');
   state = 'play';
 }
@@ -74,21 +90,24 @@ function sparkle(x, y, n = 12) {
 function brushAt(x, y, moved) {
   for (const c of cavities) {
     if (c.hp > 0 && Math.hypot(x - c.x, y - c.y) < 65) {
-      c.hp -= Math.min(moved, 40) * 0.12;
+      c.hp -= Math.min(moved, 40) * (power ? 0.24 : 0.12);
       if (performance.now() - lastSound > 90) { beep(rand(500, 700), 0.07, 'triangle'); lastSound = performance.now(); }
-      if (c.hp <= 0) { sparkle(c.x, c.y, 25); items++; say('벌레잡기 아이템 +1 🎁'); beep(880, 0.3); }
+      if (c.hp <= 0) { sparkle(c.x, c.y, 25); tongs++;
+        const icons = [['🍬', '🍭', '🍪', '🍩'][Math.floor(Math.random() * 4)]];   // 충치 1개에 간식 1개
+        for (const icon of icons) drops.push({icon, x: c.x + rand(-70, 70), y: c.y + rand(-60, 60)});
+        say('집게 +1 🥢 간식도 모아요 🍬'); beep(880, 0.3); }
     }
   }
   checkClear();
 }
 
 function catchAt(x, y) {
-  if (items < 1) { say('충치를 먼저 지워요! 🪥'); beep(150, 0.15, 'square'); return; }
+  if (tongs < 1) { say('충치를 먼저 지워요! 🪥'); beep(150, 0.15, 'square'); return; }
   const i = bugs.findIndex(b => Math.hypot(x - b.x, y - b.y) < 75);
   if (i < 0) { beep(150, 0.1, 'square'); return; }
   sparkle(bugs[i].x, bugs[i].y);
   bugs.splice(i, 1);
-  items--;
+  tongs--;
   say('벌레 잡았다! 🐛');
   beep(660, 0.25, 'square');
   checkClear();
@@ -97,6 +116,7 @@ function catchAt(x, y) {
 function checkClear() {
   if (state === 'play' && bugs.length === 0 && cavities.every(c => c.hp <= 0)) {
     state = stage === 3 ? 'win' : 'clear';
+    candy += drops.length; drops = [];   // 남은 간식은 자동으로 담기
     [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => beep(f, 0.3), i*130));
   }
 }
@@ -117,9 +137,13 @@ function pos(e) {
 cv.onpointerdown = e => {
   mouse = pos(e); down = true; touch = e.pointerType === 'touch';
   if (state === 'start') startStage();
-  else if (state === 'clear') { stage++; startStage(); }
-  else if (state === 'win') { stage = 1; startStage(); }
-  else if (state === 'over') startStage();
+  else if (state === 'clear' || state === 'win' || state === 'over') {
+    if (mouse.y < 432 || mouse.y > 515) return;   // 버튼을 눌러야 넘어가요
+    if (mouse.x >= 260 && mouse.x <= 610) openShop();
+    else if (mouse.x >= 650 && mouse.x <= 1000) { openShop(); document.getElementById('next').click(); }
+  }
+  else if (state === 'shop') return;
+  else if (tool === 'brush') { if (!easy) attackWait = Math.min(attackWait, 45); }   // 닦기 시작하면 바로 반응
   else if (tool === 'catch') catchAt(mouse.x, mouse.y);
 };
 cv.onpointermove = e => {
@@ -150,10 +174,10 @@ function moveBugs() {
     const ready = bugs.filter(b => b.mode === 'walk');
     if (ready.length) {
       const b = ready[Math.floor(Math.random() * ready.length)];
-      b.mode = 'warn'; b.t = 50 - stage*5;
+      b.mode = 'warn'; b.t = easy ? 70 : 45 - stage*4;
       beep(250, 0.25, 'sawtooth');
     }
-    attackWait = 130 - stage*20;
+    attackWait = easy ? 400 : 110 - stage*15;
   }
 
   for (const b of bugs) {
@@ -168,7 +192,7 @@ function moveBugs() {
     } else if (b.mode === 'warn') {
       if (--b.t <= 0) { b.mode = 'attack'; b.tx = mouse.x; b.ty = mouse.y; }
     } else {
-      const dx = b.tx - b.x, dy = b.ty - b.y, d = Math.hypot(dx, dy), speed = 8 + stage*2;
+      const dx = b.tx - b.x, dy = b.ty - b.y, d = Math.hypot(dx, dy), speed = easy ? 5 : 8 + stage*2;
       if (d <= speed) { b.x = b.tx; b.y = b.ty; b.mode = 'walk'; }
       else { b.x += dx/d*speed; b.y += dy/d*speed; }
       const there = !touch || down;   // 손가락을 뗐으면 안 맞는다
@@ -178,10 +202,53 @@ function moveBugs() {
 }
 
 function hurt(b) {
+  if (shields > 0) { shields--; safe = 90; b.mode = 'walk'; say('방패가 막았어! 🛡️'); beep(400, 0.3); return; }
   hearts--; safe = 90; down = false; b.mode = 'walk';
   say('아야! 벌레한테 물렸어 😣');
   beep(120, 0.4, 'sawtooth');
   if (hearts <= 0) state = 'over';
+}
+
+// 간식 줍기 (자석이 있으면 저절로 날아온다)
+function collect() {
+  drops = drops.filter(d => {
+    if (magnet && mouse.x >= 0) {
+      const dx = mouse.x - d.x, dy = mouse.y - d.y, k = Math.min(1, 14 / (Math.hypot(dx, dy) || 1));
+      d.x += dx * k; d.y += dy * k;
+    }
+    if (Math.hypot(mouse.x - d.x, mouse.y - d.y) > 55) return true;
+    candy++; beep(1000, 0.08);
+    return false;
+  });
+}
+
+const goods = [
+  {id: 'buyMagnet', name: '🧲 자석 (간식이 저절로 와요)', price: 8, owned: () => magnet, buy: () => magnet = true},
+  {id: 'buyPower', name: '⚡ 힘센 칫솔 (2배 빨리 지워요)', price: 10, owned: () => power, buy: () => power = true},
+  {id: 'buyShield', name: '🛡️ 방패 (한 번 막아줘요)', price: 6, owned: () => false, buy: () => shields++},
+  {id: 'buyVoucher', name: '🎫 쉬움 상품권 (다음 판이 쉬워져요)', price: 20, owned: () => voucher, buy: () => voucher = true}
+];
+function showShop() {
+  document.getElementById('wallet').textContent = `내 간식 🍬 ${candy}개  |  방패 🛡️ ${shields}개`;
+  for (const item of goods) {
+    const btn = document.getElementById(item.id);
+    btn.textContent = item.owned() ? `${item.name} ✅ 샀어요` : `${item.name} - 🍬 ${item.price}개`;
+    btn.disabled = item.owned() || candy < item.price;
+  }
+  document.getElementById('shop').style.display = 'block';
+}
+for (const item of goods) document.getElementById(item.id).onclick = () => {
+  if (item.owned() || candy < item.price) return;
+  candy -= item.price; item.buy(); beep(880, 0.2); showShop();
+};
+document.getElementById('next').onclick = () => {
+  document.getElementById('shop').style.display = 'none';
+  stage = nextStage; startStage();
+};
+function openShop() {
+  nextStage = state === 'clear' ? stage + 1 : state === 'win' ? 1 : stage;
+  state = 'shop';
+  showShop();
 }
 
 function drawBug(b) {
@@ -219,8 +286,10 @@ function draw(now = 0) {
     g.globalAlpha = 1;
   }
 
-  if (state === 'play') moveBugs();
+  if (state === 'play') { moveBugs(); collect(); }
   for (const b of bugs) drawBug(b);
+  g.font = '56px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#000';
+  for (const d of drops) g.fillText(d.icon, d.x, d.y);
 
   sparks = sparks.filter(s => s.life-- > 0);
   for (const s of sparks) {
@@ -237,17 +306,25 @@ function draw(now = 0) {
     g.fillStyle = '#e0245e'; g.fillText(msg, 632, 300);
   }
 
-  if (state !== 'play') {
+  if (state !== 'play' && state !== 'shop') {
     box(230, 220, 800, 320, 40, 'rgba(255,255,255,.95)');
     const text = {
-      start: ['치과 선생님, 도와주세요! 😢', '벌레를 피해 충치를 지우면 아이템이 생겨요', '👉 여기를 눌러 시작!'],
-      clear: [`⭐ ${stage}단계 성공! ⭐`, '다음 환자는 벌레가 더 많아요', '👉 눌러서 다음 단계'],
-      win:   ['🏆 최고의 치과 선생님! 🏆', '이가 모두 반짝반짝해졌어요 😁', '👉 눌러서 다시 하기'],
-      over:  ['앗! 벌레가 이겼어 🐛', '"!"가 보이면 칫솔을 얼른 피해요', '👉 눌러서 다시 도전']
+      start: ['치과 선생님, 도와주세요! 😢', '충치를 지우고 간식을 모아 상점에 가요', '👉 여기를 눌러 시작!'],
+      clear: [`⭐ ${stage}단계 성공! ⭐`, '다음 환자는 벌레가 더 많아요', ''],
+      win:   ['🏆 최고의 치과 선생님! 🏆', '이가 모두 반짝반짝해졌어요 😁', ''],
+      over:  ['앗! 벌레가 이겼어 🐛', '"!"가 보이면 칫솔을 얼른 피해요', '']
     }[state];
     g.fillStyle = '#e0245e'; g.font = 'bold 54px "Malgun Gothic"'; g.fillText(text[0], 630, 300);
     g.fillStyle = '#333'; g.font = '36px "Malgun Gothic"'; g.fillText(text[1], 630, 385);
-    g.font = 'bold 38px "Malgun Gothic"'; g.fillText(text[2], 630, 470);
+    g.font = 'bold 38px "Malgun Gothic"';
+    if (state === 'start') g.fillText(text[2], 630, 470);
+    else {
+      box(260, 432, 350, 83, 40, '#fff3b0');
+      box(650, 432, 350, 83, 40, '#e0245e');
+      g.fillStyle = '#333'; g.fillText('🏪 상점 가기', 435, 475);
+      g.fillStyle = '#fff';
+      g.fillText({clear: '다음 단계 ▶', win: '처음부터 ▶', over: '다시 도전 ▶'}[state], 825, 475);
+    }
   }
 
   g.font = '80px sans-serif'; g.fillStyle = '#000';
@@ -255,7 +332,7 @@ function draw(now = 0) {
   g.fillText(tool === 'brush' ? '🪥' : '🥢', mouse.x + (down ? rand(-4, 4) : 0), mouse.y);
   g.globalAlpha = 1;
 
-  info.textContent = `${'❤️'.repeat(hearts)}${'🤍'.repeat(3 - hearts)}  |  🎁 아이템 ${items}개  |  ${stage}단계 / 3단계  |  남은 충치 ${cavities.filter(c => c.hp > 0).length}개   |   남은 벌레 ${bugs.length}마리`;
+  info.textContent = `${'❤️'.repeat(hearts)}${'🤍'.repeat(Math.max(0, (easy ? 5 : 3) - hearts))}  |  🥢 집게 ${tongs}번  |  🍬 간식 ${candy}개 ${magnet ? '🧲' : ''}${power ? '⚡' : ''}${shields ? '🛡️' + shields : ''}${easy ? '🎫' : ''}  |  ${stage}단계 / 3단계  |  남은 충치 ${cavities.filter(c => c.hp > 0).length}개   |   남은 벌레 ${bugs.length}마리`;
 }
 draw();
 </script>
